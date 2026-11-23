@@ -29,6 +29,12 @@ SECTION_ORDER = BODY_SECTIONS          # relative order for sorting; rendering m
 MAX_BULLETS = {"experience": 4, "projects": 3, "education": 2, "other": 3}
 SKILL_CAP_LANGUAGES = 4
 SKILL_CAP_OTHER = 6
+# apply.resume_style = "house": the three strongest experiences and the two strongest projects for
+# the role, three bullets each, the current school only, one awards line, and the full skill list
+# (terms the page uses first).
+HOUSE_MAX_BULLETS = {"experience": 3, "projects": 3, "education": 2, "other": 3}
+MAX_ENTRIES = {"experience": 3, "projects": 2, "education": 1, "other": 1}
+HOUSE_SKILL_CAPS = {"languages": 12, "concepts": 8, "other": 22}
 
 
 # --------------------------------------------------------------------------- matching
@@ -164,6 +170,21 @@ def select(entries: list[dict], wanted: set[str] | None = None, role_type: str |
     return chosen, log
 
 
+def cap_entries(chosen: list[dict], caps: dict | None = None) -> list[str]:
+    """Keep the first N entries of each section (chosen is already ranked). Returns what went."""
+    caps = {**MAX_ENTRIES, **(caps or {})}
+    seen: dict[str, int] = {}
+    gone = []
+    for p in list(chosen):
+        n = seen.get(p["section"], 0)
+        if p["section"] in caps and n >= caps[p["section"]]:
+            chosen.remove(p)
+            gone.append(f"capped entry {p['id']}")
+            continue
+        seen[p["section"]] = n + 1
+    return gone
+
+
 def drop_victim(entries: list[dict]) -> dict | None:
     """Which entry a one-page overflow removes: the least relevant one that is not Experience,
     not Education and not pinned. None when nothing may go."""
@@ -231,10 +252,11 @@ def _uses(bullet: dict, aliases: list[str]) -> bool:
     return any(mentions(a, bullet["text"]) for a in aliases) or any(a in tags for a in aliases)
 
 
-def pick_skills(entries: list[dict], chosen: list[dict], wanted: set[str] | None = None
-                ) -> list[tuple[str, list[str]]]:
+def pick_skills(entries: list[dict], chosen: list[dict], wanted: set[str] | None = None,
+                style: str = "classic") -> list[tuple[str, list[str]]]:
     """[(group label, [terms])] for this page. A term is eligible only if a bullet on this page
-    uses it; the posting's asks rank first, page use breaks ties; each group is capped."""
+    uses it (house style: every confirmed term, page use ranking first); the posting's asks rank
+    first, page use breaks ties; each group is capped."""
     wanted = {w.lower() for w in (wanted or set())}
     page = [b for p in chosen for b in p["selected"]]
     groups: dict[str, list[tuple]] = {}
@@ -257,13 +279,17 @@ def pick_skills(entries: list[dict], chosen: list[dict], wanted: set[str] | None
         aliases = skill_aliases(item)
         order += 1
         used = sum(1 for b in page if _uses(b, aliases))
-        if not used:
+        if not used and style != "house":
             continue
         asked = any(a in wanted for a in aliases)
         label = (e["org"] or "Skills").strip() or "Skills"
         groups.setdefault(label, []).append((-(10 * asked + min(used, 3)), order, item))
     out = []
     for label, items in groups.items():
-        cap = SKILL_CAP_LANGUAGES if "language" in label.lower() else SKILL_CAP_OTHER
+        low = label.lower()
+        if style == "house":
+            cap = HOUSE_SKILL_CAPS["languages" if "language" in low else "concepts" if "concept" in low else "other"]
+        else:
+            cap = SKILL_CAP_LANGUAGES if "language" in low else SKILL_CAP_OTHER
         out.append((label, [i for _, _, i in sorted(items)][:cap]))
     return out

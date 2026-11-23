@@ -372,3 +372,42 @@ def test_our_own_pdf_imports_back_with_sections_entries_and_bullets(seeded, monk
     assert all(t in originals or t.startswith("Relevant coursework") for t in got)
     exp = [r for r in entries if r["section"] == "experience"]
     assert any("Software Intern" in r["title"] and "Northwind Labs" in r["org"] for r in exp)
+
+
+# ------------------------------------------------------------------ house style
+
+
+def test_house_style_caps_entries_and_lists_every_skill(seeded):
+    entries = bank.load(True)
+    chosen, _ = tailor.select(entries, set(), None, tailor.HOUSE_MAX_BULLETS)
+    tailor.cap_entries(chosen)
+    for sec, cap in tailor.MAX_ENTRIES.items():
+        assert sum(1 for p in chosen if p["section"] == sec) <= cap
+    assert all(len(p["selected"]) <= tailor.HOUSE_MAX_BULLETS[p["section"]] for p in chosen)
+    classic = {t for _, items in tailor.pick_skills(entries, chosen, set()) for t in items}
+    house = {t for _, items in tailor.pick_skills(entries, chosen, set(), "house") for t in items}
+    assert classic <= house and len(house) > len(classic)    # unused terms join, used ones stay
+
+
+def test_house_html_layout(seeded):
+    entries = bank.load(True)
+    chosen, _ = tailor.select(entries, set(), None, tailor.HOUSE_MAX_BULLETS)
+    tailor.cap_entries(chosen)
+    chosen[0]["tags"] = list(chosen[0]["tags"]) + ["loc:Kingston, Ontario"]
+    html = render.render_html(config.load_profile(), chosen, [("Languages", ["Python"])], True, "house")
+    order = [html.index(f"<h2>{h}</h2>") for h in ("Experience", "Projects", "Skills &amp; Awards", "Education")
+             if f"<h2>{h}</h2>" in html]
+    assert order == sorted(order) and len(order) >= 3
+    assert "Kingston, Ontario" in html and "Garamond" in html and 'class="dates"' in html
+    assert render.location(chosen[0]) == "Kingston, Ontario"
+
+
+@needs_browser
+def test_house_build_is_one_clean_page(seeded):
+    s = config.load_settings()
+    s["apply"]["resume_style"] = "house"
+    config.save_settings(s)
+    res = resume.build_detailed()
+    assert res.kind == "pdf" and res.pages == 1
+    assert not res.problems and not res.ats_problems, (res.problems, res.ats_problems)
+    assert "Skills & Awards" in render.pdf_text(res.path) or "Projects" in render.pdf_text(res.path)

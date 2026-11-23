@@ -114,6 +114,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "cover_letters": "when-required",     # never | when-required | always
         "future_commitments": "yes",   # yes | literal  (relocation, start date, term, travel)
         "verify_resume_lines": True,   # every resume line must trace to the experience bank
+        "resume_style": "classic",     # classic | house (Garamond, Experience > Projects > Skills & Awards > Education)
         # auto (your own Chrome when Claude in Chrome is set up, else the applyfirst window)
         # | own-window (a Chrome window applyfirst opens; sign in to job sites there once)
         # | chrome-extension (your own Chrome and its sign-ins, through Claude in Chrome)

@@ -85,20 +85,25 @@ def profile_education(profile: dict) -> list[dict]:
     return out
 
 
-def heading_parts(entry: dict) -> tuple[str, str, str, str]:
+def heading_parts(entry: dict, style: str = "classic") -> tuple[str, str, str, str]:
     """(left, sub, dates, link-free) pieces of an entry's heading line.
 
     Education leads with the school and puts the degree under it; every other section leads with
     the role or project name followed by the organisation."""
+    if style == "house":
+        return house_heading_parts(entry)
     if entry["section"] == "education":
         return entry["org"] or entry["title"], entry["title"] if entry["org"] else "", entry["dates"], ""
     left = ", ".join(x for x in (entry["title"], entry["org"]) if x)
     return left, "", entry["dates"], ""
 
 
-def structural_strings(profile: dict, chosen: list[dict], skills: list[tuple[str, list[str]]]) -> list[str]:
+def structural_strings(profile: dict, chosen: list[dict], skills: list[tuple[str, list[str]]],
+                       style: str = "classic") -> list[str]:
     """Every non-bullet string the template may print: headings, contact line, entry headings,
     skill terms. Provenance tells a CLAIM (a bullet) from STRUCTURE with this list."""
+    if style == "house":
+        return house_structural_strings(profile, chosen, skills)
     out = [full_name(profile)] + [t for t, _ in contact_parts(profile)] + list(HEADINGS.values())
     out += [profile.get("phone", ""), profile.get("email", "")]
     for e in chosen:
@@ -109,7 +114,9 @@ def structural_strings(profile: dict, chosen: list[dict], skills: list[tuple[str
 
 
 def render_html(profile: dict, chosen: list[dict], skills: list[tuple[str, list[str]]],
-                education_first: bool = False) -> str:
+                education_first: bool = False, style: str = "classic") -> str:
+    if style == "house":
+        return render_house_html(profile, chosen, skills)
     name = full_name(profile) or "Resume"
     out = ["<!doctype html>", '<html lang="en">', "<head>", '<meta charset="utf-8">',
            f"<title>{esc(name)} - Resume</title>", f"<style>{CSS}</style>", "</head>", "<body>",
@@ -150,6 +157,180 @@ def render_html(profile: dict, chosen: list[dict], skills: list[tuple[str, list[
         emit(s)
     emit_skills()
     emit("other")
+    out += ["</body>", "</html>"]
+    return "\n".join(out)
+
+
+# --------------------------------------------------------------------------- house style
+# apply.resume_style = "house": centred name over a contact line of links, title-case headings
+# over a navy rule, organisation + location on one row and role + dates on the next, Garamond.
+# Experience, Projects, Skills & Awards, Education. The classic style above stays the default.
+
+STYLES = ("classic", "house")
+HOUSE_HEADINGS = {
+    "experience": "Experience", "projects": "Projects", "education": "Education",
+    "skills": "Skills & Awards", "other": "Awards",
+}
+HOUSE_ORDER = ["experience", "projects", "skills", "education"]
+SKILL_GROUP_ORDER = ["languages", "frameworks & tools", "concepts"]
+
+CSS_HOUSE = """
+  :root { --navy: #1f2a68; }
+  @page { size: Letter; margin: 0.45in 0.6in 0.4in 0.6in; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font-family: "EB Garamond", Garamond, "Adobe Garamond Pro", Georgia, serif; font-size: 13px;
+         line-height: 1.2; color: #000; background: #fff; font-variant-ligatures: none;
+         font-kerning: none; font-feature-settings: "liga" 0, "clig" 0, "dlig" 0, "kern" 0; }
+  .hdr { text-align: center; margin-bottom: 12px; }
+  h1 { font-size: 30px; font-weight: 700; line-height: 1.1; margin-bottom: 3px; }
+  .contact { font-size: 13.4px; }
+  .contact a { color: #000; text-decoration: underline; }
+  section { margin-top: 8px; }
+  h2 { font-size: 18px; font-weight: 400; border-bottom: 1.3px solid var(--navy);
+       padding-bottom: 2px; margin-bottom: 5px; }
+  .entry { margin-bottom: 5px; break-inside: avoid; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .org { font-weight: 700; font-size: 14.2px; }
+  .loc { font-size: 13.4px; white-space: nowrap; }
+  .role { font-style: italic; }
+  .dates { font-style: italic; font-weight: 700; white-space: nowrap; padding-right: 3px; }
+  .pname { font-weight: 700; font-size: 13.8px; }
+  ul { margin: 2px 0 0 0; padding-left: 38px; }
+  li { margin-bottom: 1.5px; padding-left: 2px; }
+  .skill { margin-bottom: 1.5px; }
+  h2, .row, .pname { break-after: avoid; }
+  a { color: #000; }
+  .letter { font-size: 15px; line-height: 1.35; }
+  .letter p { margin: 0 0 10px 0; }
+"""
+
+
+def location(entry: dict) -> str:
+    """The place printed at the right of an entry, from a `loc:` tag. Empty when untagged."""
+    for t in entry.get("tags") or []:
+        if t.lower().startswith("loc:"):
+            return t[4:].strip()
+    return ""
+
+
+def resume_contact(profile: dict) -> list[tuple[str, str]]:
+    """[(text, href)] for the resume header: phone | email | LinkedIn | Github."""
+    links = profile.get("links") or {}
+    phone = re.sub(r"^\+1[\s-]*", "", profile.get("phone", "") or "")
+    email = profile.get("email", "")
+    parts = [(phone, ""), (email, f"mailto:{email}" if email else "")]
+    for key, label in (("linkedin", "LinkedIn"), ("github", "Github"), ("portfolio", "Portfolio")):
+        u = links.get(key) or ""
+        if u:
+            parts.append((label, u if u.startswith("http") else f"https://{u}"))
+    return [(t, h) for t, h in parts if t]
+
+
+def house_heading_parts(entry: dict) -> tuple[str, str, str, str]:
+    """(top-left, bottom-left, dates, top-right) of an entry's heading rows.
+
+    Experience and Education lead with the organisation (bold) and put the role or degree
+    under it in italics; Projects print their name alone."""
+    if entry["section"] == "projects":
+        return entry["title"] or entry["org"], "", entry["dates"], ""
+    top = entry["org"] or entry["title"]
+    sub = entry["title"] if entry["org"] else ""
+    return top, sub, entry["dates"], location(entry)
+
+
+def _award_lines(chosen: list[dict]) -> list[str]:
+    out = []
+    for e in chosen:
+        if e["section"] != "other":
+            continue
+        if e["selected"]:
+            out += [b["text"] for b in e["selected"]]
+        elif (e.get("text") or "").strip():
+            out.append(e["text"].strip())
+    return out
+
+
+def skill_groups(skills: list[tuple[str, list[str]]]) -> list[tuple[str, list[str]]]:
+    def key(item):
+        label = item[0].lower()
+        return SKILL_GROUP_ORDER.index(label) if label in SKILL_GROUP_ORDER else len(SKILL_GROUP_ORDER)
+    return sorted(skills, key=key)
+
+
+def house_structural_strings(profile: dict, chosen: list[dict], skills: list[tuple[str, list[str]]]) -> list[str]:
+    """Every non-bullet string the template may print: headings, contact line, entry headings,
+    skill terms. Provenance tells a CLAIM (a bullet) from STRUCTURE with this list."""
+    out = [full_name(profile)] + [t for t, _ in resume_contact(profile)] + list(HOUSE_HEADINGS.values())
+    out += [t for t, _ in contact_parts(profile)]
+    out += [profile.get("phone", ""), profile.get("email", ""), "Awards", "Awards:"]
+    for e in chosen:
+        out += [e["title"], e["org"], e["dates"], location(e)] + list(house_heading_parts(e))
+    for label, items in skills:
+        out += [label, label + ":"] + items
+    out += _award_lines(chosen)
+    return [s for s in out if s and len(s.strip()) > 1]
+
+
+def _bullet_html(text: str, labelled: bool) -> str:
+    """Education bullets written 'Label: rest' print the label in bold."""
+    m = re.match(r"^([A-Z][A-Za-z &/]{1,30}):\s+(.*)$", text) if labelled else None
+    if m:
+        return f"<li><b>{esc(m.group(1))}:</b> {esc(m.group(2))}</li>"
+    return f"<li>{esc(text)}</li>"
+
+
+def render_house_html(profile: dict, chosen: list[dict], skills: list[tuple[str, list[str]]],
+                education_first: bool = False) -> str:
+    """The house one-page resume: Experience, Projects, Skills & Awards, Education."""
+    name = full_name(profile) or "Resume"
+    out = ["<!doctype html>", '<html lang="en">', "<head>", '<meta charset="utf-8">',
+           f"<title>{esc(name)} - Resume</title>", f"<style>{CSS_HOUSE}</style>", "</head>", "<body>",
+           '<div class="hdr">', f"<h1>{esc(name)}</h1>"]
+    bits = [f'<a href="{esc(h)}">{esc(t)}</a>' if h else f"<span>{esc(t)}</span>"
+            for t, h in resume_contact(profile)]
+    if bits:
+        out.append('<div class="contact">' + " | ".join(bits) + "</div>")
+    out.append("</div>")
+
+    def row(left: str, right: str, lcls: str, rcls: str) -> str:
+        return (f'<div class="row"><span class="{lcls}">{esc(left)}</span>'
+                f'<span class="{rcls}">{esc(right)}</span></div>')
+
+    def emit(section: str) -> None:
+        members = [p for p in chosen if p["section"] == section]
+        if not members:
+            return
+        out.append(f"<section><h2>{HOUSE_HEADINGS[section]}</h2>")
+        for e in members:
+            top, sub, dates, loc = house_heading_parts(e)
+            out.append('<div class="entry">')
+            if section == "projects":
+                out.append(f'<div class="pname">{esc(top)}</div>')
+            else:
+                out.append(row(top, loc, "org", "loc"))
+                if sub or dates:
+                    out.append(row(sub, dates, "role", "dates"))
+            if e["selected"]:
+                out.append("<ul>")
+                out.extend(_bullet_html(b["text"], section == "education") for b in e["selected"])
+                out.append("</ul>")
+            out.append("</div>")
+        out.append("</section>")
+
+    def emit_skills() -> None:
+        awards = _award_lines(chosen)
+        if not skills and not awards:
+            return
+        out.append(f"<section><h2>{HOUSE_HEADINGS['skills']}</h2>")
+        for label, items in skill_groups(skills):
+            out.append(f'<div class="skill"><b>{esc(label)}:</b> {esc(", ".join(items))}</div>')
+        for a in awards:
+            out.append(f'<div class="skill"><b>Awards:</b> {esc(a)}</div>')
+        out.append("</section>")
+
+    for s in HOUSE_ORDER:
+        emit_skills() if s == "skills" else emit(s)
     out += ["</body>", "</html>"]
     return "\n".join(out)
 

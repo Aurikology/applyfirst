@@ -33,7 +33,7 @@ def _remove(chunks: list[str], text: str) -> str:
 
 
 def verify_pdf(pdf_path: str, bank_entries: list[dict], profile: dict,
-               selected: list[dict] | None = None) -> list[str]:
+               selected: list[dict] | None = None, style: str = "classic") -> list[str]:
     """Problems found reading `pdf_path` back. Empty list means every line traces to the bank.
 
     Runs against the PDF, not the in-memory model, so a template bug that injected prose
@@ -51,13 +51,19 @@ def verify_pdf(pdf_path: str, bank_entries: list[dict], profile: dict,
                     problems.append(f"{b['id']}: a chosen line is missing from the PDF")
     known = [b["text"] for e in bank_entries for b in e["bullets"]]
     for e in bank_entries:
-        known += [e["title"], e["org"], e["dates"]] + list(render.heading_parts(e)[:3])
+        known += [e["title"], e["org"], e["dates"]] + list(render.heading_parts(e, style)[:3])
+        if style == "house":
+            known += [render.location(e)] + list(render.house_heading_parts(e))
+        if style == "house" and e.get("section") == "other" and e.get("text"):
+            known.append(e["text"])         # the awards line prints the entry's own text
         if e.get("section") == "skills" and e.get("text"):
             # a hand-typed skills list ("Python, SQL") is expanded term by term on the page
             known += [t.strip() for t in re.split(r"[,;]", e["text"]) if t.strip()]
-    known += list(render.HEADINGS.values())
+    known += list((render.HOUSE_HEADINGS if style == "house" else render.HEADINGS).values())
     known += [render.full_name(profile), profile.get("phone", ""), profile.get("email", "")]
     known += [t for t, _ in render.contact_parts(profile)]
+    if style == "house":
+        known += [t for t, _ in render.resume_contact(profile)]
     for p in render.profile_education(profile):
         known += [p["title"], p["org"], p["dates"]]
     residual = _remove(known, text)
@@ -151,7 +157,8 @@ def ats_problems(pdf_path: str, profile: dict, headings: list[str]) -> list[str]
     if profile.get("email") and profile["email"].lower() not in flat:
         problems.append("your email is missing from the extracted text")
     digits = re.sub(r"\D", "", profile.get("phone", ""))
-    if digits and digits not in re.sub(r"\D", "", text):
+    # the page may print the number without its +1 country code
+    if digits and digits[-10:] not in re.sub(r"\D", "", text):
         problems.append("your phone number is missing from the extracted text")
     if len(lines) < MIN_LINES:
         problems.append(f"only {len(lines)} lines survive extraction; the content collapsed")

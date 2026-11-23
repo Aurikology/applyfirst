@@ -76,9 +76,15 @@ def target_path(profile: dict, role_type: str | None, posting: dict | None, ext:
     return resumes_dir() / f"{base}_Resume.{ext}"
 
 
+def resume_style(settings: dict) -> str:
+    """apply.resume_style: classic (the default) or house."""
+    style = str(config.get(settings, "apply.resume_style", "classic") or "classic")
+    return style if style in render.STYLES else "classic"
+
+
 def _fingerprint(profile: dict, role_type: str | None, posting: dict | None) -> str:
     keep = {k: profile.get(k) for k in ("name", "email", "phone", "location", "links", "education")}
-    extra = json.dumps({"p": keep, "role": role_type,
+    extra = json.dumps({"p": keep, "role": role_type, "style": resume_style(config.load_settings()),
                         "posting": tailor.posting_text(posting) + str((posting or {}).get("field", ""))},
                        sort_keys=True, ensure_ascii=False)
     return bank.fingerprint(extra)
@@ -157,19 +163,22 @@ def build_detailed(role_type: str | None = None, posting: dict | None = None,
         wanted = (ideal_terms or tailor.role_wanted_terms(entries, role)) | wanted
     elif role and not wanted:
         wanted = tailor.role_wanted_terms(entries, role)
-    chosen, log = tailor.select(entries, wanted, role)
+    style = resume_style(settings)
+    house = style == "house"
+    chosen, log = tailor.select(entries, wanted, role, tailor.HOUSE_MAX_BULLETS if house else None)
+    capped = tailor.cap_entries(chosen) if house else []
     if not any(e["section"] == "education" for e in chosen):
         chosen += render.profile_education(profile)
         chosen.sort(key=lambda p: tailor.SECTION_ORDER.index(p["section"]))
     edu_first = _education_first(profile, entries)
 
     browser = render.find_browser()
-    trims: list[str] = []
+    trims: list[str] = list(capped)
     pages, note, kind, out_path = 1, "", "pdf", pdf_target
     if browser:
         # A big bank would cost one browser run per trimmed line. Cut the obvious excess by
         # estimate first (generously, so nothing is over-trimmed), then let the browser decide.
-        while render.estimate_lines(chosen, tailor.pick_skills(entries, chosen, wanted)) > render.PAGE_LINES * 1.12:
+        while render.estimate_lines(chosen, tailor.pick_skills(entries, chosen, wanted, style)) > render.PAGE_LINES * 1.12:
             step = tailor.fit_step(chosen)
             if step is None:
                 break
@@ -179,8 +188,8 @@ def build_detailed(role_type: str | None = None, posting: dict | None = None,
         tmp_pdf = os.path.join(tmp, "resume.pdf")
         html = ""
         for _ in range(200):
-            skills = tailor.pick_skills(entries, chosen, wanted)
-            html = render.render_html(profile, chosen, skills, edu_first)
+            skills = tailor.pick_skills(entries, chosen, wanted, style)
+            html = render.render_html(profile, chosen, skills, edu_first, style)
             if browser:
                 Path(tmp_html).write_text(html, encoding="utf-8")
                 ok, err = render.render_pdf(tmp_html, tmp_pdf)
@@ -211,15 +220,20 @@ def build_detailed(role_type: str | None = None, posting: dict | None = None,
             if pdf_target.exists():          # a stale PDF must not outlive the bank it was built from
                 pdf_target.unlink()
 
-    skills = tailor.pick_skills(entries, chosen, wanted)
-    headings = [render.HEADINGS[s] for s in ("education", "experience", "projects", "skills", "other")
-                if (s == "skills" and skills) or any(p["section"] == s for p in chosen)]
+    skills = tailor.pick_skills(entries, chosen, wanted, style)
+    if house:
+        headings = [render.HOUSE_HEADINGS[s] for s in render.HOUSE_ORDER
+                    if (s == "skills" and (skills or any(p["section"] == "other" for p in chosen)))
+                    or any(p["section"] == s for p in chosen)]
+    else:
+        headings = [render.HEADINGS[s] for s in ("education", "experience", "projects", "skills", "other")
+                    if (s == "skills" and skills) or any(p["section"] == s for p in chosen)]
     res = BuildResult(str(out_path), kind, pages if kind == "pdf" else 1, trims=trims, note=note,
                       duplicates=tailor.duplicate_claims(chosen),
                       unused=tailor.unused_inventory(entries, chosen))
     if kind == "pdf":
         if verify_on:
-            res.problems = provenance.verify_pdf(str(out_path), entries, profile, chosen)
+            res.problems = provenance.verify_pdf(str(out_path), entries, profile, chosen, style)
         res.ats_problems = provenance.ats_problems(str(out_path), profile, headings)
         if res.pages > 1:
             res.problems.append("The resume does not fit on one page even after trimming.")
