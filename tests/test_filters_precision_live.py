@@ -14,6 +14,7 @@ def test_us_only_remote_is_outside_canada():
 
 def test_posting_with_text_but_no_sign_of_the_field_is_skipped(alex):
     s = config.load_settings()
+    s["search"]["max_posting_age_days"] = 0      # the postings below carry fixed dates
     s["search"]["fields"] = ["software"]
     insurance = ("Join our claims team for the summer. You will review policy files, speak with "
                  "policyholders, document claim notes, and support adjusters through the season. "

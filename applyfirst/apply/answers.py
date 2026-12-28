@@ -69,8 +69,9 @@ def learn(question: str, answer: str, source: str = "user") -> bool:
     return True
 
 
-def learned_answers(limit: int = 150) -> list[dict]:
-    """Answers worth showing Claude: answered, not from the profile, most used first."""
+def learned_answers(limit: int = 1000) -> list[dict]:
+    """Answers worth showing Claude: answered, not from the profile, most used first.
+    A new answer has 0 uses, so a low limit would hide exactly the ones just given."""
     return store.rows(
         "SELECT question, answer FROM answers WHERE pending=0 AND answer<>'' AND source<>'profile' "
         "ORDER BY uses DESC, updated_at DESC LIMIT ?", (limit,))

@@ -105,6 +105,9 @@ def test_vocabulary_has_no_function_words():
 
 @pytest.fixture
 def stocked(alex):
+    s = config.load_settings()
+    s["search"]["max_posting_age_days"] = 0      # the rows below carry fixed dates
+    config.save_settings(s)
     put(row("keep1", posted_at="2026-11-13T00:00:00Z"),
         row("keep2", company="Beta", title="Software Developer Co-op", posted_at="2026-11-14T00:00:00Z"),
         row("far", title="Software Engineer Intern", location="Calgary, AB"),

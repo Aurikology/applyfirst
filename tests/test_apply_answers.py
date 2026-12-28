@@ -228,3 +228,11 @@ def test_brief_cover_letter_variants(alex):
     assert "cover letter required" in brief(alex, p)
     assert "leave optional cover letter fields empty" in brief(alex, p, cover_letters_setting="never")
     assert "C:/r/letter.pdf" in brief(alex, p, cover_letter_path="C:/r/letter.pdf")
+
+
+def test_new_answer_shown_behind_many_used_ones(alex):
+    for i in range(200):
+        learn(f"Old question {i}?", "Yes")
+    store.execute("UPDATE answers SET uses=5")
+    learn("Which licence do you hold?", "G2", source="user")
+    assert "G2" in [a["answer"] for a in learned_answers()]
